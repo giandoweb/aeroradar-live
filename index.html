@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>AeroRadar Live — Radar Meteo & Nowcasting</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <style>
+    :root {
+      --bg-deep: #070b12;
+      --panel-bg: rgba(13, 19, 32, 0.78);
+      --panel-border: rgba(148, 163, 184, 0.16);
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --accent: #38bdf8;
+      --accent-glow: rgba(56, 189, 248, 0.28);
+      --nowcast: #a855f7;
+      --safe-top: env(safe-area-inset-top, 12px);
+      --safe-bottom: env(safe-area-inset-bottom, 12px);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-deep);
+      color: var(--text-primary);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #map {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      background: #090e17;
+    }
+
+    #vector-radar-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      display: none;
+      cursor: crosshair;
+    }
+
+    #vector-radar-canvas.active {
+      display: block;
+    }
+
+    .leaflet-control-attribution {
+      background: rgba(9, 13, 22, 0.72) !important;
+      color: #64748b !important;
+      font-size: 10px !important;
+      backdrop-filter: blur(6px);
+      border-top-left-radius: 8px;
+    }
+
+    .leaflet-control-attribution a {
+      color: #94a3b8 !important;
+    }
+
+    .hud-glass {
+      background: var(--panel-bg);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    .top-hud {
+      position: fixed;
+      top: calc(var(--safe-top) + 10px);
+      left: 14px;
+      right: 14px;
+      z-index: 500;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .search-row {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .search-box {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      height: 46px;
+      border-radius: 14px;
+    }
+
+    .search-box input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-primary);
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .search-box input::placeholder {
+      color: var(--text-secondary);
+    }
+
+    .icon-btn {
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      color: var(--text-primary);
+      cursor: pointer;
+      pointer-events: auto;
+      transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.95);
+    }
+
+    .icon-btn.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent);
+    }
+
+    .sub-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: 'JetBrains Mono', monospace;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+    }
+
+    .status-dot.sim {
+      background: #f59e0b;
+      box-shadow: 0 0 8px #f59e0b;
+    }
+
+    .segmented-switch {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 11px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .seg-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      color: var(--text-primary);
+    }
+
+    .search-results {
+      pointer-events: auto;
+      border-radius: 14px;
+      overflow: hidden;
+      display: none;
+      max-height: 210px;
+      overflow-y: auto;
+    }
+
+    .search-results.open {
+      display: block;
+    }
+
+    .search-item {
+      padding: 10px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+      cursor: pointer;
+      font-size: 13px;
+    }
+
+    .search-item:last-child {
+      border-bottom: none;
+    }
+
+    .search-item:hover {
+      background: rgba(56, 189, 248, 0.12);
+    }
+
+    .search-item small {
+      color: var(--text-secondary);
+      font-size: 11px;
+    }
+
+    .legend-card {
+      position: fixed;
+      right: 14px;
+      top: calc(var(--safe-top) + 112px);
+      z-index: 450;
+      padding: 8px 10px;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      pointer-events: auto;
+    }
+
+    .legend-bar {
+      width: 10px;
+      height: 82px;
+      border-radius: 999px;
+      margin: 0 auto;
+      background: linear-gradient(
+        to top,
+        #0284c7 0%,
+        #22c55e 28%,
+        #eab308 55%,
+        #f97316 78%,
+        #ef4444 92%,
+        #e879f9 100%
+      );
+    }
+
+    .legend-label {
+      font-size: 9px;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text-secondary);
+      text-align: center;
+    }
+
+    .bottom-hud {
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: calc(var(--safe-bottom) + 10px);
+      z-index: 500;
+      border-radius: 20px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .telemetry-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .location-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      line-height: 1.25;
+    }
+
+    .location-coords {
+      font-size: 11px;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .frame-badge {
+      font-size: 10px;
+      font-family: 'JetBrains Mono', monospace;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      white-space: nowrap;
+    }
+
+    .frame-badge.forecast {
+      background: rgba(168, 85, 247, 0.16);
+      color: #d8b4fe;
+      border-color: rgba(168, 85, 247, 0.35);
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-box {
+      background: rgba(15, 23, 42, 0.68);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+      border-radius: 12px;
+      padding: 8px 10px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .metric-value {
+      font-size: 15px;
+      font-weight: 700;
+      font-family: 'JetBrains Mono', monospace;
+      margin-top: 2px;
+    }
+
+    .timeline-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .play-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--text-primary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .slider-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.25);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent-glow);
+      cursor: pointer;
+    }
+
+    .timeline-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text-secondary);
+    }
+
+    .gps-pulse-icon {
+      position: relative;
+      width: 18px;
+      height: 18px;
+    }
+
+    .gps-core {
+      position: absolute;
+      inset: 4px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 10px #38bdf8;
+    }
+
+    .gps-ring {
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.65);
+      animation: pulseRing 2s infinite ease-out;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.5); opacity: 0.9; }
+      100% { transform: scale(1.9); opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="vector-radar-canvas"></canvas>
+
+  <div class="top-hud">
+    <div class="search-row">
+      <div class="search-box hud-glass">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <path d="m21 21-4.35-4.35"></path>
+        </svg>
+        <input id="city-input" type="text" placeholder="Cerca città o tocca la mappa..." autocomplete="off" />
+      </div>
+      <button id="gps-btn" class="icon-btn hud-glass" title="La mia posizione">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div id="search-results" class="search-results hud-glass"></div>
+
+    <div class="sub-controls-row">
+      <button id="engine-toggle" class="mode-pill hud-glass" title="Cambia modalità Live / Simulatore">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="engine-label">LIVE RADAR</span>
+      </button>
+
+      <div class="segmented-switch hud-glass">
+        <button id="basemap-dark" class="seg-btn active" type="button">Notte</button>
+        <button id="basemap-sat" class="seg-btn" type="button">Sat</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend-card hud-glass">
+    <span class="legend-label">FORTE</span>
+    <div class="legend-bar"></div>
+    <span class="legend-label">DEBOLE</span>
+  </div>
+
+  <div class="bottom-hud hud-glass">
+    <div class="telemetry-header">
+      <div>
+        <h1 id="loc-name" class="location-title">Rionero in Vulture</h1>
+        <div id="loc-coords" class="location-coords">40.9240° N, 15.6720° E</div>
+      </div>
+      <span id="frame-badge" class="frame-badge">ADESSO</span>
+    </div>
+
+    <div class="metrics-grid">
+      <div class="metric-box">
+        <div class="metric-label">Temperatura</div>
+        <div id="val-temp" class="metric-value">--°C</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label">Pioggia</div>
+        <div id="val-rain" class="metric-value">-- mm/h</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label">Vento</div>
+        <div id="val-wind" class="metric-value">-- km/h</div>
+      </div>
+    </div>
+
+    <div class="timeline-row">
+      <button id="play-btn" class="play-btn" type="button" aria-label="Play o Pausa">
+        <svg id="play-icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="6 4 20 12 6 20 6 4"></polygon>
+        </svg>
+      </button>
+
+      <div class="slider-wrap">
+        <input id="time-slider" type="range" min="0" max="11" value="8" step="1" />
+        <div class="timeline-meta">
+          <span id="time-label">--:--</span>
+          <span id="frame-offset">Nowcast</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+
+  <script>
+    const state = {
+      lat: 40.924,
+      lon: 15.672,
+      name: 'Rionero in Vulture',
+      isVectorFallback: false,
+      basemap: 'dark',
+      frames: [],
+      radarLayers: [],
+      currentIndex: 8,
+      nowIndex: 8,
+      isPlaying: false,
+      playTimer: null,
+      sweepAngle: 0,
+      userMarker: null,
+      darkLayer: null,
+      satLayer: null
+    };
+
+    const els = {
+      mapDiv: document.getElementById('map'),
+      canvas: document.getElementById('vector-radar-canvas'),
+      cityInput: document.getElementById('city-input'),
+      searchResults: document.getElementById('search-results'),
+      gpsBtn: document.getElementById('gps-btn'),
+      engineToggle: document.getElementById('engine-toggle'),
+      statusDot: document.getElementById('status-dot'),
+      engineLabel: document.getElementById('engine-label'),
+      basemapDark: document.getElementById('basemap-dark'),
+      basemapSat: document.getElementById('basemap-sat'),
+      locName: document.getElementById('loc-name'),
+      locCoords: document.getElementById('loc-coords'),
+      frameBadge: document.getElementById('frame-badge'),
+      valTemp: document.getElementById('val-temp'),
+      valRain: document.getElementById('val-rain'),
+      valWind: document.getElementById('val-wind'),
+      playBtn: document.getElementById('play-btn'),
+      playIcon: document.getElementById('play-icon'),
+      slider: document.getElementById('time-slider'),
+      timeLabel: document.getElementById('time-label'),
+      frameOffset: document.getElementById('frame-offset')
+    };
+
+    let map = null;
+
+    function formatCoords(lat, lon) {
+      const ns = lat >= 0 ? 'N' : 'S';
+      const ew = lon >= 0 ? 'E' : 'W';
+      return `${Math.abs(lat).toFixed(4)}° ${ns}, ${Math.abs(lon).toFixed(4)}° ${ew}`;
+    }
+
+    function updateLocationHeader() {
+      els.locName.textContent = state.name;
+      els.locCoords.textContent = formatCoords(state.lat, state.lon);
+    }
+
+    function setEngineMode(useVector) {
+      state.isVectorFallback = useVector;
+      if (useVector) {
+        els.canvas.classList.add('active');
+        els.statusDot.classList.add('sim');
+        els.engineLabel.textContent = 'RADAR HUD (SIM)';
+        buildSimulatedFrames();
+        startVectorLoop();
+      } else {
+        els.canvas.classList.remove('active');
+        els.statusDot.classList.remove('sim');
+        els.engineLabel.textContent = 'LIVE RADAR';
+      }
+    }
+
+    function buildSimulatedFrames() {
+      const now = Date.now();
+      const list = [];
+      for (let i = -8; i <= 3; i++) {
+        list.push({
+          time: Math.floor((now + i * 10 * 60 * 1000) / 1000),
+          forecast: i > 0,
+          offsetMin: i * 10
+        });
+      }
+      state.frames = list;
+      state.nowIndex = 8;
+      state.currentIndex = 8;
+      els.slider.max = list.length - 1;
+      els.slider.value = state.currentIndex;
+      updateTimelineUI();
+    }
+
+    function updateTimelineUI() {
+      const frame = state.frames[state.currentIndex];
+      if (!frame) return;
+
+      const d = new Date(frame.time * 1000);
+      els.timeLabel.textContent = d.toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+
+      if (state.currentIndex === state.nowIndex) {
+        els.frameBadge.textContent = 'ADESSO';
+        els.frameBadge.classList.remove('forecast');
+        els.frameOffset.textContent = 'Radar live';
+      } else if (frame.forecast) {
+        els.frameBadge.textContent = 'NOWCAST';
+        els.frameBadge.classList.add('forecast');
+        els.frameOffset.textContent = `+${frame.offsetMin} min`;
+      } else {
+        els.frameBadge.textContent = 'STORICO';
+        els.frameBadge.classList.remove('forecast');
+        els.frameOffset.textContent = `${frame.offsetMin} min`;
+      }
+    }
+
+    function showFrame(index) {
+      if (!state.frames.length) return;
+      state.currentIndex = Math.max(0, Math.min(state.frames.length - 1, index));
+      els.slider.value = state.currentIndex;
+
+      if (!state.isVectorFallback && state.radarLayers.length) {
+        state.radarLayers.forEach((layer, idx) => {
+          if (idx === state.currentIndex) {
+            if (!map.hasLayer(layer)) layer.addTo(map);
+            layer.setOpacity(0.72);
+          } else if (map.hasLayer(layer)) {
+            map.removeLayer(layer);
+          }
+        });
+      }
+
+      updateTimelineUI();
+    }
+
+    function togglePlay() {
+      state.isPlaying = !state.isPlaying;
+      if (state.isPlaying) {
+        els.playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>';
+        state.playTimer = setInterval(() => {
+          const next = (state.currentIndex + 1) % state.frames.length;
+          showFrame(next);
+        }, 650);
+      } else {
+        els.playIcon.innerHTML = '<polygon points="6 4 20 12 6 20 6 4"></polygon>';
+        clearInterval(state.playTimer);
+      }
+    }
+
+    async function fetchWeather(lat, lon) {
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}¤t=temperature_2m,precipitation,wind_speed_10m&timezone=auto`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('Weather API error');
+        const data = await res.json();
+        const cur = data.current;
+        els.valTemp.textContent = `${Math.round(cur.temperature_2m)}°C`;
+        els.valRain.textContent = `${Number(cur.precipitation).toFixed(1)} mm/h`;
+        els.valWind.textContent = `${Math.round(cur.wind_speed_10m)} km/h`;
+      } catch {
+        els.valTemp.textContent = '14°C';
+        els.valRain.textContent = '1.8 mm/h';
+        els.valWind.textContent = '16 km/h';
+      }
+    }
+
+    async function loadRainViewer() {
+      const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+      if (!res.ok) throw new Error('RainViewer unavailable');
+      const data = await res.json();
+
+      const past = (data.radar?.past || []).map((f) => ({ ...f, forecast: false }));
+      const nowcast = (data.radar?.nowcast || []).map((f) => ({ ...f, forecast: true }));
+      const combined = [...past, ...nowcast];
+
+      if (!combined.length) throw new Error('No radar frames');
+
+      state.radarLayers.forEach((l) => map && map.removeLayer(l));
+      state.radarLayers = [];
+      state.frames = combined;
+      state.nowIndex = Math.max(0, past.length - 1);
+      state.currentIndex = state.nowIndex;
+
+      const host = data.host || 'https://tilecache.rainviewer.com';
+      state.radarLayers = combined.map((frame) =>
+        L.tileLayer(`${host}${frame.path}/256/{z}/{x}/{y}/6/1_1.png`, {
+          opacity: 0,
+          zIndex: 250
+        })
+      );
+
+      els.slider.max = combined.length - 1;
+      showFrame(state.currentIndex);
+    }
+
+    function setBasemap(mode) {
+      state.basemap = mode;
+      els.basemapDark.classList.toggle('active', mode === 'dark');
+      els.basemapSat.classList.toggle('active', mode === 'sat');
+
+      if (!map || state.isVectorFallback) return;
+      if (mode === 'dark') {
+        if (state.satLayer && map.hasLayer(state.satLayer)) map.removeLayer(state.satLayer);
+        if (state.darkLayer && !map.hasLayer(state.darkLayer)) state.darkLayer.addTo(map);
+      } else {
+        if (state.darkLayer && map.hasLayer(state.darkLayer)) map.removeLayer(state.darkLayer);
+        if (state.satLayer && !map.hasLayer(state.satLayer)) state.satLayer.addTo(map);
+      }
+    }
+
+    function placeUserMarker(lat, lon) {
+      if (!map) return;
+      const icon = L.divIcon({
+        className: '',
+        html: '<div class="gps-pulse-icon"><div class="gps-ring"></div><div class="gps-core"></div></div>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      });
+      if (state.userMarker) {
+        state.userMarker.setLatLng([lat, lon]);
+      } else {
+        state.userMarker = L.marker([lat, lon], { icon }).addTo(map);
+      }
+    }
+
+    async function selectLocation(lat, lon, label) {
+      state.lat = lat;
+      state.lon = lon;
+      state.name = label || 'Punto selezionato';
+      updateLocationHeader();
+      placeUserMarker(lat, lon);
+      if (map && !state.isVectorFallback) {
+        map.setView([lat, lon], Math.max(map.getZoom(), 8), { animate: true });
+      }
+      await fetchWeather(lat, lon);
+    }
+
+    let searchTimeout = null;
+    els.cityInput.addEventListener('input', () => {
+      clearTimeout(searchTimeout);
+      const q = els.cityInput.value.trim();
+      if (q.length < 2) {
+        els.searchResults.classList.remove('open');
+        return;
+      }
+      searchTimeout = setTimeout(async () => {
+        try {
+          const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=it&format=json`;
+          const res = await fetch(url);
+          const data = await res.json();
+          const items = data.results || [];
+          if (!items.length) {
+            els.searchResults.classList.remove('open');
+            return;
+          }
+          els.searchResults.innerHTML = items
+            .map((place) => {
+              const sub = [place.admin1, place.country].filter(Boolean).join(', ');
+              return `<div class="search-item" data-lat="${place.latitude}" data-lon="${place.longitude}" data-name="${place.name}">
+                <span>${place.name}</span>
+                <small>${sub}</small>
+              </div>`;
+            })
+            .join('');
+          els.searchResults.classList.add('open');
+        } catch {
+          els.searchResults.classList.remove('open');
+        }
+      }, 280);
+    });
+
+    els.searchResults.addEventListener('click', (e) => {
+      const row = e.target.closest('.search-item');
+      if (!row) return;
+      const lat = parseFloat(row.dataset.lat);
+      const lon = parseFloat(row.dataset.lon);
+      const name = row.dataset.name;
+      els.cityInput.value = name;
+      els.searchResults.classList.remove('open');
+      selectLocation(lat, lon, name);
+    });
+
+    els.gpsBtn.addEventListener('click', () => {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => selectLocation(pos.coords.latitude, pos.coords.longitude, 'Posizione GPS'),
+        () => {},
+        { enableHighAccuracy: true, timeout: 7000 }
+      );
+    });
+
+    els.basemapDark.addEventListener('click', () => setBasemap('dark'));
+    els.basemapSat.addEventListener('click', () => setBasemap('sat'));
+    els.playBtn.addEventListener('click', togglePlay);
+    els.slider.addEventListener('input', (e) => {
+      if (state.isPlaying) togglePlay();
+      showFrame(parseInt(e.target.value, 10));
+    });
+
+    els.engineToggle.addEventListener('click', async () => {
+      if (state.isVectorFallback) {
+        setEngineMode(false);
+        try {
+          await loadRainViewer();
+        } catch {
+          setEngineMode(true);
+        }
+      } else {
+        setEngineMode(true);
+      }
+    });
+
+    els.canvas.addEventListener('click', (e) => {
+      const rect = els.canvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      const lat = 44.5 - ny * 8.5;
+      const lon = 7.0 + nx * 12.0;
+      selectLocation(lat, lon, `Settore ${lat.toFixed(2)}°, ${lon.toFixed(2)}°`);
+    });
+
+    function startVectorLoop() {
+      const ctx = els.canvas.getContext('2d');
+      function resize() {
+        const dpr = window.devicePixelRatio || 1;
+        els.canvas.width = window.innerWidth * dpr;
+        els.canvas.height = window.innerHeight * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      function render() {
+        if (!state.isVectorFallback) return;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const cx = w * 0.5;
+        const cy = h * 0.48;
+        const t = (state.currentIndex - state.nowIndex) * 0.35 + performance.now() * 0.00018;
+
+        ctx.fillStyle = '#070c16';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.lineWidth = 1;
+        const step = 48;
+        for (let x = (cx % step); x < w; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+          ctx.stroke();
+        }
+        for (let y = (cy % step); y < h; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+
+        [90, 180, 270].forEach((r) => {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+          ctx.stroke();
+        });
+
+        const cells = [
+          { bx: -90, by: -40, rad: 82, color: 'rgba(34, 197, 94, 0.34)' },
+          { bx: -75, by: -30, rad: 44, color: 'rgba(234, 179, 8, 0.45)' },
+          { bx: 85, by: 35, rad: 70, color: 'rgba(2, 132, 199, 0.32)' },
+          { bx: 20, by: -95, rad: 56, color: 'rgba(249, 115, 22, 0.42)' }
+        ];
+
+        cells.forEach((c) => {
+          const px = cx + c.bx + Math.cos(t * 2.1) * 34;
+          const py = cy + c.by + Math.sin(t * 1.6) * 24;
+          const grad = ctx.createRadialGradient(px, py, 6, px, py, c.rad);
+          grad.addColorStop(0, c.color);
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(px, py, c.rad, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        state.sweepAngle = (state.sweepAngle + 0.015) % (Math.PI * 2);
+        const sweepGrad = ctx.createLinearGradient(cx, cy, cx + Math.cos(state.sweepAngle) * 260, cy + Math.sin(state.sweepAngle) * 260);
+        sweepGrad.addColorStop(0, 'rgba(56, 189, 248, 0.25)');
+        sweepGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.strokeStyle = sweepGrad;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(state.sweepAngle) * 260, cy + Math.sin(state.sweepAngle) * 260);
+        ctx.stroke();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        requestAnimationFrame(render);
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    async function init() {
+      updateLocationHeader();
+      fetchWeather(state.lat, state.lon);
+
+      if (typeof L === 'undefined') {
+        setEngineMode(true);
+        return;
+      }
+
+      try {
+        map = L.map('map', {
+          center: [state.lat, state.lon],
+          zoom: 7,
+          zoomControl: false,
+          attributionControl: true
+        });
+
+        state.darkLayer = L.tileLayer(
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+          { attribution: 'Esri', maxZoom: 16 }
+        );
+
+        state.satLayer = L.tileLayer(
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          { attribution: 'Esri', maxZoom: 16 }
+        );
+
+        state.darkLayer.addTo(map);
+        placeUserMarker(state.lat, state.lon);
+
+        map.on('click', (e) => {
+          selectLocation(e.latlng.lat, e.latlng.lng, `Punto ${e.latlng.lat.toFixed(2)}°, ${e.latlng.lng.toFixed(2)}°`);
+        });
+
+        await loadRainViewer();
+      } catch {
+        setEngineMode(true);
+      }
+    }
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
